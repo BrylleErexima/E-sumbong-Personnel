@@ -1,0 +1,6 @@
+import http from 'node:http';import {DatabaseSync} from 'node:sqlite';import {readFileSync,mkdirSync} from 'node:fs';import worker from './dist/server/index.js';
+mkdirSync('data',{recursive:true});const db=new DatabaseSync('data/personnel.sqlite');
+db.exec('CREATE TABLE IF NOT EXISTS _migrations(name TEXT PRIMARY KEY)');
+if(!db.prepare('SELECT name FROM _migrations WHERE name=?').get('initial')){db.exec(readFileSync('drizzle/0000_initial.sql','utf8'));db.prepare('INSERT INTO _migrations VALUES(?)').run('initial');}
+const DB={prepare(sql){return{bind(...args){return{async first(){return db.prepare(sql).get(...args)||null},async all(){return{results:db.prepare(sql).all(...args)}},async run(){return db.prepare(sql).run(...args)}}}}}};
+http.createServer(async(req,res)=>{try{const parts=[];for await(const c of req)parts.push(c);const request=new Request('http://localhost:5173'+req.url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(parts)}:{})});const response=await worker.fetch(request,{DB});res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));}catch(e){console.error(e);res.writeHead(500);res.end('Server error')}}).listen(5173,'127.0.0.1',()=>console.log('Local: http://localhost:5173'));
