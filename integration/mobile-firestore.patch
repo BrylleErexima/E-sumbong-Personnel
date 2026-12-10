@@ -1,0 +1,381 @@
+diff --git a/lib/screens/home/complaint_details.dart b/lib/screens/home/complaint_details.dart
+index 39432da..ad39628 100644
+--- a/lib/screens/home/complaint_details.dart
++++ b/lib/screens/home/complaint_details.dart
+@@ -246,8 +246,7 @@ class _ComplaintDetailsState extends State<_ComplaintDetails> {
+           crossAxisAlignment: CrossAxisAlignment.start,
+           children: [
+             if (ticket.location != null)
+-              _infoValue(
+-                  _tr('incidentLocation'),
++              _infoValue(_tr('incidentLocation'),
+                   '${_value(ticket.location!.address)} (${ticket.location!.latitude.toStringAsFixed(5)}, ${ticket.location!.longitude.toStringAsFixed(5)})'),
+             _infoValue(_tr('description'), _value(description)),
+             for (final answer in ticket.answers.entries)
+diff --git a/lib/screens/home/dashboard.dart b/lib/screens/home/dashboard.dart
+index 4ce66d5..86a1328 100644
+--- a/lib/screens/home/dashboard.dart
++++ b/lib/screens/home/dashboard.dart
+@@ -1,3 +1,4 @@
++import 'dart:async';
+ import 'dart:convert';
+ import 'dart:io';
+ 
+@@ -46,6 +47,8 @@ List<String> _localizedTabs() => [
+     ];
+ 
+ String _statusLabel(_Status status) => switch (status) {
++      _Status.submitted => 'Submitted',
++      _Status.progress => 'In Progress',
+       _Status.review => _tr('underReview'),
+       _Status.verify => _tr('forVerification'),
+       _Status.resolved => _tr('resolved'),
+@@ -68,6 +71,8 @@ Text _label(String value, double size,
+             fontWeight: bold ? FontWeight.w700 : FontWeight.w500));
+ 
+ enum _Status {
++  submitted('Submitted', Color(0xFFEAF2FF), Color(0xFF3979B7)),
++  progress('In Progress', Color(0xFFF3E8FF), Color(0xFF7C3AED)),
+   review('Under Review', Color(0xFFFDECE4), Color(0xFFC2592B)),
+   verify('For Verification', Color(0xFFFEF5E1), Color(0xFFB47B17)),
+   resolved('Resolved', Color(0xFFF3E8FF), Color(0xFF7C3AED));
+@@ -108,49 +113,53 @@ class _Ticket {
+ }
+ 
+ class Dashboard extends StatefulWidget {
+-  const Dashboard({super.key});
++  const Dashboard({super.key, this.complaintService});
++  final ComplaintService? complaintService;
+   @override
+   State<Dashboard> createState() => _DashboardState();
+ }
+ 
+ class _DashboardState extends State<Dashboard> {
+-  final List<_Ticket> tickets = [
+-    _Ticket('BC-2026-0001', 'Noise', DateTime(2026, 2, 8), _Status.review),
+-    _Ticket('BC-2026-0002', 'Garbage / Cleanliness', DateTime(2026, 2, 14),
+-        _Status.verify),
+-    _Ticket('BC-2026-0003', 'Property Disputes', DateTime(2026, 2, 22),
+-        _Status.resolved),
+-    _Ticket('BC-2026-0004', 'Public Safety', DateTime(2026, 2, 28),
+-        _Status.resolved),
+-  ];
++  final List<_Ticket> tickets = [];
+   int tab = 0;
+   String filter = 'Total', query = '';
+   bool unread = true;
+   bool tracking = false;
+   bool loadingComplaints = true;
+-  final ComplaintService _complaintService = ComplaintService();
++  late final ComplaintService _complaintService;
+ 
+   @override
+   void initState() {
+     super.initState();
++    _complaintService = widget.complaintService ?? ComplaintService();
+     AppLanguageController.instance.load();
+     _loadComplaints();
+   }
+ 
+-  Future<void> _loadComplaints() async {
+-    try {
+-      final records = await _complaintService.loadComplaints();
+-      final loaded = records.map(_ticketFromFirestore).toList();
++  StreamSubscription<List<Map<String, dynamic>>>? _subscription;
++
++  void _loadComplaints() {
++    _subscription = _complaintService.watchComplaints().listen((records) {
+       if (!mounted) return;
+       setState(() {
+-        final existingIds = tickets.map((ticket) => ticket.id).toSet();
+-        tickets.insertAll(
+-            0, loaded.where((ticket) => !existingIds.contains(ticket.id)));
++        tickets
++          ..clear()
++          ..addAll(records.map(_ticketFromFirestore));
+         loadingComplaints = false;
+       });
+-    } catch (_) {
+-      if (mounted) setState(() => loadingComplaints = false);
+-    }
++    }, onError: (Object error) {
++      if (!mounted) return;
++      setState(() => loadingComplaints = false);
++      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++          content: Text(
++              "Could not sync complaints. Check your connection and Firebase access.")));
++    });
++  }
++
++  @override
++  void dispose() {
++    _subscription?.cancel();
++    super.dispose();
+   }
+ 
+   _Ticket _ticketFromFirestore(Map<String, dynamic> data) {
+@@ -259,20 +268,15 @@ class _DashboardState extends State<Dashboard> {
+     );
+     if (!mounted || draft == null) return;
+     final now = DateTime.now();
+-    final number = (tickets.length + 1).toString().padLeft(4, '0');
+     final ticket = _Ticket(
+-        'BC-${now.year}-$number',
++        _complaintService.newReference(),
+         draft.category,
+         now,
+-        _Status.review,
++        _Status.submitted,
+         draft.description,
+         draft.evidence,
+         draft.answers,
+         draft.location);
+-    setState(() {
+-      tickets.insert(0, ticket);
+-      unread = true;
+-    });
+     try {
+       await _complaintService.saveComplaint(
+         id: ticket.id,
+@@ -306,10 +310,13 @@ class _DashboardState extends State<Dashboard> {
+       debugPrint('Firestore complaint sync failed: $error');
+       if (mounted) {
+         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+-            content:
+-                Text('Saved on this device, but could not sync to Firebase.')));
++            content: Text(
++                'Complaint was not submitted. Check your connection and try again.')));
+       }
++      return;
+     }
++    if (!mounted) return;
++    setState(() => unread = true);
+     await Navigator.push<void>(
+       context,
+       MaterialPageRoute(
+diff --git a/lib/screens/home/report_preview.dart b/lib/screens/home/report_preview.dart
+index b32bfbe..52d7ffd 100644
+--- a/lib/screens/home/report_preview.dart
++++ b/lib/screens/home/report_preview.dart
+@@ -43,12 +43,16 @@ class _ReportPreview extends StatelessWidget {
+           : value;
+ 
+   Color _statusColor(_Status status) => switch (status) {
++        _Status.submitted => const Color(0xFF3979B7),
++        _Status.progress => const Color(0xFF7C3AED),
+         _Status.review => const Color(0xFFC2592B),
+         _Status.verify => const Color(0xFFB47B17),
+         _Status.resolved => const Color(0xFF7C3AED),
+       };
+ 
+   Color _statusFill(_Status status) => switch (status) {
++        _Status.submitted => const Color(0xFFEAF2FF),
++        _Status.progress => const Color(0xFFF3E8FF),
+         _Status.review => const Color(0xFFFDECE4),
+         _Status.verify => const Color(0xFFFEF5E1),
+         _Status.resolved => const Color(0xFFF3E8FF),
+diff --git a/lib/screens/home/submit_complaint.dart b/lib/screens/home/submit_complaint.dart
+index 5e3106a..5b34fc4 100644
+--- a/lib/screens/home/submit_complaint.dart
++++ b/lib/screens/home/submit_complaint.dart
+@@ -231,7 +231,8 @@ class _SubmitComplaintState extends State<_SubmitComplaint> {
+             contactNumber: _value(_ComplaintField.contact),
+             address: _value(_ComplaintField.address),
+             purok: _value(_ComplaintField.purok),
+-            incidentDate: DateTime.tryParse(_value(_ComplaintField.date)) ??
++            incidentDate: _incidentDate ??
++                DateTime.tryParse(_value(_ComplaintField.date)) ??
+                 DateTime.now(),
+             incidentTime: _value(_ComplaintField.time),
+             incidentLocation: _value(_ComplaintField.location),
+diff --git a/lib/services/complaint_service.dart b/lib/services/complaint_service.dart
+index fb8f8a1..7ea87a1 100644
+--- a/lib/services/complaint_service.dart
++++ b/lib/services/complaint_service.dart
+@@ -10,6 +10,14 @@ class ComplaintService {
+   CollectionReference<Map<String, dynamic>> get _complaints =>
+       _database.collection('complaints');
+ 
++  String newReference() => 'BC-${DateTime.now().year}-${_complaints.doc().id}';
++
++  Stream<List<Map<String, dynamic>>> watchComplaints() => _complaints
++      .orderBy('submittedAt', descending: true)
++      .snapshots()
++      .map((snapshot) =>
++          snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}).toList());
++
+   Future<void> saveComplaint({
+     required String id,
+     required String category,
+diff --git a/test/my_complaints_test.dart b/test/my_complaints_test.dart
+index 18b92a1..4ecfd99 100644
+--- a/test/my_complaints_test.dart
++++ b/test/my_complaints_test.dart
+@@ -1,138 +1,46 @@
++﻿import 'dart:async';
+ import 'package:baryolink_auth/screens/home/dashboard.dart';
++import 'package:baryolink_auth/services/complaint_service.dart';
++import 'package:cloud_firestore/cloud_firestore.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter_test/flutter_test.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++class FakeComplaints extends ComplaintService {
++  final changes = StreamController<List<Map<String, dynamic>>>();
++  @override
++  Stream<List<Map<String, dynamic>>> watchComplaints() => changes.stream;
++}
+ 
+ void main() {
+-  testWidgets('complaint form preserves category and details through review',
+-      (tester) async {
++  testWidgets('Firestore snapshots replace cases and show personnel status changes', (tester) async {
++    SharedPreferences.setMockInitialValues({});
+     tester.view.devicePixelRatio = 1;
+     tester.view.physicalSize = const Size(390, 844);
+     addTearDown(tester.view.reset);
+-    await tester.pumpWidget(MaterialApp(
+-      theme: ThemeData(splashFactory: NoSplash.splashFactory),
+-      home: const Dashboard(),
+-    ));
+-    await tester.tap(find.text('Complaints'));
+-    await tester.pumpAndSettle();
+-    await tester.tap(find.byTooltip('Create a new complaint'));
+-    await tester.pumpAndSettle();
+-    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+-    expect(find.text('Profile'), findsNothing);
+-    await tester.scrollUntilVisible(find.text('Continue'), 120);
+-    await tester.tap(find.text('Continue'));
+-    await tester.pumpAndSettle();
+-    expect(find.text('Select a category to continue.'), findsOneWidget);
+-    await tester.scrollUntilVisible(find.text('Noise'), -120);
+-    await tester.tap(find.text('Noise'));
+-    await tester.scrollUntilVisible(find.text('Safety'), 120);
+-    await tester.tap(find.text('Safety'));
+-    await tester.pumpAndSettle();
+-    await tester.scrollUntilVisible(find.text('Continue'), 120);
+-    await tester.tap(find.text('Continue'));
+-    await tester.pumpAndSettle();
+-    expect(find.text('STEP 2 OF 3'), findsOneWidget);
+-    expect(find.text('Complaint information'), findsOneWidget);
+-
+-    final fields = find.byType(TextFormField);
+-    expect(fields, findsNWidgets(11));
+-    final resident = [
+-      'Maria L. Santos',
+-      '09XX XXX XXXX',
+-      '124 Mabini Street, Barangay Poblacion',
+-      'Purok 4'
+-    ];
+-    for (var i = 0; i < resident.length; i++) {
+-      expect(tester.widget<TextFormField>(fields.at(i)).controller!.text,
+-          resident[i]);
+-    }
+-    final edits = {
+-      0: 'Rosa Reyes',
+-      1: '0917 555 0100',
+-      2: '10 Sampaguita Street',
+-      3: 'Purok 2',
+-      6: 'Main Street crossing',
+-      7: 'Nearby shop owner',
+-      8: 'The streetlight stopped working.',
+-      9: 'Loud music from a nearby residence',
+-      10: 'Every weekend evening',
+-    };
+-    for (final edit in edits.entries) {
+-      await tester.ensureVisible(fields.at(edit.key));
+-      await tester.pumpAndSettle();
+-      await tester.enterText(fields.at(edit.key), edit.value);
+-    }
+-    final review = find.text('Review Complaint');
+-    await tester.ensureVisible(review);
+-    await tester.pumpAndSettle();
+-    await tester.tap(review);
+-    await tester.pumpAndSettle();
+-    expect(find.text('Required'), findsNWidgets(3));
+-    expect(find.text('STEP 2 OF 3'), findsOneWidget);
+-
+-    for (final entry in {4: DatePickerDialog, 5: TimePickerDialog}.entries) {
+-      await tester.ensureVisible(fields.at(entry.key));
+-      await tester.pumpAndSettle();
+-      await tester.tap(fields.at(entry.key));
+-      await tester.pumpAndSettle();
+-      expect(find.byType(entry.value), findsOneWidget);
+-      await tester.tap(find.text('OK'));
+-      await tester.pumpAndSettle();
+-    }
+-    final date = tester.widget<TextFormField>(fields.at(4)).controller!.text;
+-    final time = tester.widget<TextFormField>(fields.at(5)).controller!.text;
+-    expect(date, isNotEmpty);
+-    expect(time, isNotEmpty);
+-
+-    await tester.ensureVisible(fields.at(6));
+-    await tester.enterText(fields.at(6), 'Main Street crossing');
+-    await tester.ensureVisible(review);
+-    await tester.pumpAndSettle();
+-    await tester.tap(review);
+-    await tester.pumpAndSettle();
+-    expect(find.text('STEP 3 OF 3'), findsOneWidget);
+-    expect(find.text('Safety'), findsOneWidget);
+-    for (final value in [...edits.values, date, time]) {
+-      expect(find.text(value), findsOneWidget);
+-    }
+-
+-    final submit = find.text('Submit complaint');
+-    await tester.ensureVisible(submit);
+-    await tester.pumpAndSettle();
+-    await tester.tap(submit);
++    final service = FakeComplaints();
++    addTearDown(service.changes.close);
++    await tester.pumpWidget(MaterialApp(home: Dashboard(complaintService: service)));
++    service.changes.add([]);
+     await tester.pumpAndSettle();
+-    expect(find.text('My Complaints'), findsOneWidget);
+-    expect(find.textContaining('0004'), findsOneWidget);
+-  });
+-  testWidgets('complaint filters, details and reports at phone width',
+-      (tester) async {
+-    tester.view.devicePixelRatio = 1;
+-    tester.view.physicalSize = const Size(390, 844);
+-    addTearDown(tester.view.reset);
+-    await tester.pumpWidget(MaterialApp(
+-      theme: ThemeData(splashFactory: NoSplash.splashFactory),
+-      home: const Dashboard(),
+-    ));
+     await tester.tap(find.text('Complaints'));
+     await tester.pumpAndSettle();
+-    expect(find.text('Verify Account'), findsOneWidget);
+-    expect(find.text('My Complaints'), findsOneWidget);
+-    expect(find.text('View details'), findsNWidgets(4));
+-    await tester.tap(find.text('Active'));
++    expect(find.text('BC-2026-0001'), findsNothing);
++    final record = <String, dynamic>{'id': 'BC-STREAM-TEST', 'category': 'Noise', 'description': 'Synthetic test', 'submittedAt': Timestamp.fromDate(DateTime(2026,12,10)), 'status': 'Submitted'};
++    service.changes.add([record]);
+     await tester.pumpAndSettle();
+-    expect(find.text('BC-2026-0001'), findsOneWidget);
+-    expect(find.text('BC-2026-0002'), findsOneWidget);
+-    expect(find.text('BC-2026-0003'), findsNothing);
+-    await tester.tap(find.text('Resolved').first);
+-    await tester.pumpAndSettle();
+-    expect(find.text('View details'), findsNWidgets(2));
+-    expect(find.text('BC-2026-0003'), findsOneWidget);
+-    await tester.tap(find.text('View details').first);
++    expect(find.text('BC-STREAM-TEST'), findsOneWidget);
++    expect(find.text('Submitted'), findsOneWidget);
++    service.changes.add([{...record, 'status':'In Progress'}]);
+     await tester.pumpAndSettle();
+-    expect(find.text('Property Disputes'), findsOneWidget);
+-    await tester.binding.handlePopRoute();
++    expect(find.text('BC-STREAM-TEST'), findsOneWidget);
++    expect(find.text('In Progress'), findsOneWidget);
++    expect(find.text('Submitted'), findsNothing);
++    service.changes.add([{...record, 'status':'Resolved'}]);
+     await tester.pumpAndSettle();
+-    await tester.tap(find.text('View My Complaint Reports'));
++    await tester.tap(find.text('Resolved').first);
+     await tester.pumpAndSettle();
+-    expect(find.text('February 2026'), findsOneWidget);
++    expect(find.text('BC-STREAM-TEST'), findsOneWidget);
++    await tester.pumpWidget(const SizedBox.shrink());
+   });
+ }

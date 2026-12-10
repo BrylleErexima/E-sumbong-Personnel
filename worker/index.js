@@ -1,4 +1,5 @@
 /*ASSETS*/
+/*FIRESTORE*/
 const statuses=['Submitted','Under Review','In Progress','Resolved'];
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status})};
@@ -8,6 +9,7 @@ function clean(v,max=2000){return String(v??'').trim().slice(0,max)}
 function publicUser(u){const {password,salt,...rest}=u;return rest}
 export default {async fetch(request,env){try{
  const url=new URL(request.url),p=url.pathname,method=request.method,db=env.DB;
+ const mobileStore=env.FIRESTORE_PROJECT?new MobileComplaintStore(env):null;
  if(!p.startsWith('/api/')){const asset=assets[p];return new Response(asset??'Not found',{status:asset?200:404,headers:{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'text/javascript':'text/html','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}})}
  if(method==='OPTIONS')return new Response(null,{status:204});
  const q=(sql,...args)=>db.prepare(sql).bind(...args);
@@ -33,8 +35,10 @@ export default {async fetch(request,env){try{
  if(method!=='GET'&&request.headers.get('origin')&&request.headers.get('origin')!==url.origin)fail('Cross-origin write rejected.',403);
  const officer=()=>{if(user.role!=='personnel')fail('Personnel access required.',403)};
  async function notify(userId,id,title){await q('INSERT INTO notifications VALUES(?,?,?,?,?,0)',uid(),userId,id,title,now()).run()}
- async function record(id){const row=await q('SELECT * FROM complaints WHERE id=?',id).first();if(!row)fail('Complaint not found.',404);if(user.role==='resident'&&row.resident_id!==user.id)fail('Access denied.',403);const c={...JSON.parse(row.data),id:row.id,created:row.created};Object.defineProperty(c,'snapshot',{value:row.data});return c}
- async function save(c){const result=await q('UPDATE complaints SET data=? WHERE id=? AND data=?',JSON.stringify(c),c.id,c.snapshot).run();if(Number(result.meta?.changes??result.changes)===0)fail('This case changed in another session. Reopen it and try again.',409)}
+ async function record(id){if(mobileStore&&user.role==='personnel'){const remote=await mobileStore.get(id);if(remote)return remote;}const row=await q('SELECT * FROM complaints WHERE id=?',id).first();if(!row)fail('Complaint not found.',404);if(user.role==='resident'&&row.resident_id!==user.id)fail('Access denied.',403);const c={...JSON.parse(row.data),id:row.id,created:row.created};Object.defineProperty(c,'snapshot',{value:row.data});return c}
+ async function save(c){if(c.source==='mobile')return mobileStore.save(c);const result=await q('UPDATE complaints SET data=? WHERE id=? AND data=?',JSON.stringify(c),c.id,c.snapshot).run();if(Number(result.meta?.changes??result.changes)===0)fail('This case changed in another session. Reopen it and try again.',409)}
+ async function residentNotification(c,title){if(c.source==='mobile'){await notify('personnel',c.id,title);return;}const row=await q('SELECT resident_id FROM complaints WHERE id=?',c.id).first();await notify(row.resident_id,c.id,title)}
+ if(p==='/api/connection'&&method==='GET'){officer();return json({source:mobileStore?'firestore':'local',project:env.FIRESTORE_PROJECT||null,collection:env.FIRESTORE_COLLECTION||'complaints'})}
  if(p==='/api/me'&&method==='GET')return json(publicUser(user));
  if(p==='/api/logout'&&method==='POST'){await q('DELETE FROM sessions WHERE token=?',token).run();return new Response('{}',{headers:{'Set-Cookie':'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0','Content-Type':'application/json'}})}
  if(p==='/api/profile'&&method==='PATCH'){if(!clean(body.name))fail('Name is required');await q('UPDATE users SET name=?, email=?, address=? WHERE id=?',clean(body.name,100),clean(body.email,200),clean(body.address,300),user.id).run();return json({ok:true})}
@@ -43,7 +47,7 @@ export default {async fetch(request,env){try{
  if(p==='/api/approve'&&method==='POST'){officer();await q("UPDATE users SET approved=1 WHERE id=? AND role='personnel'",clean(body.id)).run();return json({ok:true})}
  if(p==='/api/notifications'&&method==='GET')return json((await q('SELECT * FROM notifications WHERE user_id=? OR user_id=? ORDER BY created DESC',user.id,user.role==='personnel'?'personnel':user.id).all()).results);
  if(p==='/api/notifications/read'&&method==='POST'){await q('UPDATE notifications SET seen=1 WHERE user_id=? OR user_id=?',user.id,user.role==='personnel'?'personnel':user.id).run();return json({ok:true})}
- if(p==='/api/complaints'&&method==='GET'){const rows=await (user.role==='personnel'?q('SELECT * FROM complaints ORDER BY created DESC'):q('SELECT * FROM complaints WHERE resident_id=? ORDER BY created DESC',user.id)).all();return json(rows.results.map(r=>({...JSON.parse(r.data),id:r.id,created:r.created}))) }
+ if(p==='/api/complaints'&&method==='GET'){const rows=await (user.role==='personnel'?q('SELECT * FROM complaints ORDER BY created DESC'):q('SELECT * FROM complaints WHERE resident_id=? ORDER BY created DESC',user.id)).all();const local=rows.results.map(r=>({...JSON.parse(r.data),id:r.id,created:r.created,source:'local'}));const mobile=mobileStore&&user.role==='personnel'?await mobileStore.list():[];return json([...mobile,...local.filter(c=>!mobile.some(m=>m.id===c.id))].sort((a,b)=>b.created.localeCompare(a.created))) }
  if(p==='/api/complaints'&&method==='POST'){
   if(user.role!=='resident')fail('Submit complaints with a resident account.',403);
   const c={};for(const key of ['category','fullName','contact','address','purok','date','time','location','people','description'])c[key]=clean(body[key]);
@@ -55,10 +59,11 @@ export default {async fetch(request,env){try{
  const match=p.match(/^\/api\/complaints\/([^/]+)(?:\/(messages|requests|decisions))?$/);
  if(match){const c=await record(decodeURIComponent(match[1])),action=match[2];
   if(method==='GET'&&!action)return json(c);
-  if(method==='PATCH'&&!action){officer();if(!statuses.includes(body.status))fail('Invalid status');if(body.assigned&&!(await q("SELECT id FROM users WHERE id=? AND approved=1 AND role='personnel'",body.assigned).first()))fail('Invalid assigned officer');if(body.status==='Resolved'&&!clean(body.note))fail('Add a resolution note');c.status=body.status;c.assigned=clean(body.assigned,100);c.priority=['Normal','High','Urgent'].includes(body.priority)?body.priority:'Normal';c.history.push({text:`${user.name} set status to ${c.status}${clean(body.note)?': '+clean(body.note):''}`,date:now()});await save(c);const row=await q('SELECT resident_id FROM complaints WHERE id=?',c.id).first();await notify(row.resident_id,c.id,'Complaint updated: '+c.status);return json(c)}
-  if(method==='POST'&&action==='messages'){const text=clean(body.text);if(!text)fail('Enter a message');c.messages.push({id:uid(),text,sender:user.name,role:user.role,date:now()});await save(c);const row=await q('SELECT resident_id FROM complaints WHERE id=?',c.id).first();await notify(user.role==='resident'?'personnel':row.resident_id,c.id,'New case message');return json(c)}
+  if(method==='PATCH'&&!action){officer();if(!statuses.includes(body.status))fail('Invalid status');if(body.assigned&&!(await q("SELECT id FROM users WHERE id=? AND approved=1 AND role='personnel'",body.assigned).first()))fail('Invalid assigned officer');if(body.status==='Resolved'&&!clean(body.note))fail('Add a resolution note');c.status=body.status;c.assigned=clean(body.assigned,100);c.priority=['Normal','High','Urgent'].includes(body.priority)?body.priority:'Normal';c.history.push({text:`${user.name} set status to ${c.status}${clean(body.note)?': '+clean(body.note):''}`,date:now()});await save(c);await residentNotification(c,'Complaint updated: '+c.status);return json(c)}
+  if(method==='POST'&&action==='messages'){const text=clean(body.text);if(!text)fail('Enter a message');c.messages.push({id:uid(),text,sender:user.name,role:user.role,date:now()});await save(c);if(user.role==='resident')await notify('personnel',c.id,'New case message');else await residentNotification(c,'New case message');return json(c)}
   if(method==='POST'&&action==='requests'){if(user.role!=='resident')fail('Resident access required',403);if(!['Follow-up','Withdrawal','Mediation'].includes(body.type)||!clean(body.reason))fail('Select a request type and enter a reason');c.requests.push({id:uid(),type:body.type,reason:clean(body.reason),status:'Pending',date:now()});await save(c);await notify('personnel',c.id,'Resident request: '+body.type);return json(c)}
-  if(method==='POST'&&action==='decisions'){officer();const r=c.requests.find(x=>x.id===body.id);if(!r||r.status!=='Pending')fail('Pending request not found');if(!['Approved','Declined'].includes(body.status)||!clean(body.note))fail('Choose a decision and provide a reason');r.status=body.status;r.note=clean(body.note);r.officer=user.name;r.decided=now();c.history.push({text:`${r.type} ${r.status.toLowerCase()} by ${user.name}: ${r.note}`,date:now()});await save(c);const row=await q('SELECT resident_id FROM complaints WHERE id=?',c.id).first();await notify(row.resident_id,c.id,`${r.type} request ${r.status.toLowerCase()}`);return json(c)}
+  if(method==='POST'&&action==='decisions'){officer();const r=c.requests.find(x=>x.id===body.id);if(!r||r.status!=='Pending')fail('Pending request not found');if(!['Approved','Declined'].includes(body.status)||!clean(body.note))fail('Choose a decision and provide a reason');r.status=body.status;r.note=clean(body.note);r.officer=user.name;r.decided=now();c.history.push({text:`${r.type} ${r.status.toLowerCase()} by ${user.name}: ${r.note}`,date:now()});await save(c);await residentNotification(c,`${r.type} request ${r.status.toLowerCase()}`);return json(c)}
  }
  return json({error:'Not found'},404);
- }catch(e){return json({error:e.status?e.message:'The service could not complete this request.'},e.status||500)}}};
+ }catch(e){return json({error:e.status?e.message:'The service could not complete this request.'},e.status||500)}}};
+
