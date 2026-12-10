@@ -6,10 +6,11 @@ The purple PDF layout is preserved across login, registration, dashboard, compla
 
 ## Run locally
 
-Requires Node.js 24 or newer. No npm installation is needed.
+Requires Node.js 24 or newer. Install the PDF export dependency once with `npm.cmd ci`.
 
 ```powershell
 cd C:\Users\63907\Downloads\Personnel\personnel-app
+npm.cmd ci
 node scripts/build.mjs
 node server.mjs
 ```
@@ -66,6 +67,6 @@ FIRESTORE_PROJECT selects the shared Firebase project. FIRESTORE_DATABASE defaul
 
 The existing Firebase project currently permits unauthenticated reads, and the upstream mobile app uses mock authentication. Those existing Firebase rules were not changed. Production use requires authenticated resident identities and appropriate Firebase rules/server authorization; personnel website login alone does not secure the Firebase project.
 
-The upstream app stores evidence as phone-local paths. Captions/type metadata appear in personnel details, but those files cannot be opened on another device until the mobile app uploads them to shared storage. HTTPS evidence URLs, when provided, can be opened. Email/SMS recovery and delivery remain unconfigured. Monthly PDF export uses the browser's Save as PDF print option.
+The upstream app stores evidence as phone-local paths. Captions/type metadata appear in personnel details, but those files cannot be opened on another device until the mobile app uploads them to shared storage. HTTPS evidence URLs, when provided, can be opened. Email/SMS recovery and delivery remain unconfigured. Monthly PDF export downloads a PDF file directly with the selected period, status totals, category totals, weekly submissions, and resolution rate. It does not open the print dialog. PDF generation runs locally in the browser and excludes resident details.
 
 Visual browser checks were unavailable because the computer/browser control service was disconnected. Build, syntax, API, live read-only connection, and Flutter tests were run.
