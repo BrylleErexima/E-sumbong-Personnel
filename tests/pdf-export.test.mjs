@@ -4,6 +4,7 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {jsPDF} from 'jspdf';
 import '../public/report-pdf.js';
+import worker from '../dist/server/index.js';
 
 const records=[
   {created:'2026-12-10T09:00:00+08:00',status:'Submitted',category:'Noise',fullName:'PRIVATE_RESIDENT_NAME',description:'PRIVATE_DESCRIPTION'},
@@ -31,4 +32,11 @@ test('export button saves a PDF file directly and restores its state',async()=>{
   vm.createContext(context);vm.runInContext(source.slice(source.indexOf('async function exportMonthlyReport(')),context);
   const button={textContent:'Export as PDF',disabled:false};await context.exportMonthlyReport(button);
   assert.equal(actions[0].name,'monthly-report.pdf');assert.equal(actions[0].options.returnPromise,true);assert.equal(button.disabled,false);assert.equal(button.textContent,'Export as PDF');
+});
+
+test('build serves the original PDF scripts without replacement-string corruption',async()=>{
+  for(const [url,path] of [['/jspdf.js','node_modules/jspdf/dist/jspdf.umd.min.js'],['/report-pdf.js','public/report-pdf.js']]){
+    const response=await worker.fetch(new Request('http://test'+url),{});
+    assert.equal(response.status,200);assert.equal(await response.text(),readFileSync(path,'utf8'));
+  }
 });

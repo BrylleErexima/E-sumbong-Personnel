@@ -6,7 +6,7 @@ globalThis.createMonthlyReportPdf = function (JsPDF, {records, month, year, gene
     const date = new Date(record.created);
     return date.getMonth() === Number(month) && date.getFullYear() === Number(year);
   });
-  const statuses = ['Submitted', 'Under Review', 'In Progress', 'Resolved'];
+  const statuses = ['Submitted', 'For Verification', 'Under Review', 'In Progress', 'Resolved'];
   const counts = statuses.map(status => selected.filter(c => c.status === status).length);
   const total = selected.length;
   const categories = new Map();
@@ -45,13 +45,13 @@ globalThis.createMonthlyReportPdf = function (JsPDF, {records, month, year, gene
   }
   header();
   text('Generated '+generatedAt.toLocaleString('en-PH',{timeZone:'Asia/Manila'}),left,y,8,muted);y+=10;
-  const metrics=[['Total complaints',total],['New submissions',counts[0]],['Under review',counts[1]],['In progress',counts[2]],['Resolved',counts[3]],['Resolution rate',`${total?Math.round(counts[3]/total*100):0}%`]];
+  const metrics=[['Total complaints',total],['New submissions',counts[0]],['For verification',counts[1]],['Under review',counts[2]],['In progress',counts[3]],['Resolved',counts[4]],['Resolution rate',`${total?Math.round(counts[4]/total*100):0}%`]];
   metrics.forEach(([label,value],index)=>{
     const x=left+(index%3)*61, top=y+Math.floor(index/3)*27;
     doc.setFillColor(249,247,253);doc.roundedRect(x,top,56,23,2,2,'F');
     text(value,x+5,top+10,17,purple,true);text(label,x+5,top+18,9,muted);
   });
-  y+=65;
+  y+=Math.ceil(metrics.length/3)*27+11;
   heading('Status summary');
   table(['Status','Count','Share'],statuses.map((status,i)=>[status,String(counts[i]),`${total?Math.round(counts[i]/total*100):0}%`]));
   heading('Complaints by category');

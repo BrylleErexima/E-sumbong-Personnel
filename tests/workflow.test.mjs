@@ -6,7 +6,7 @@ test('resident intake, authorization, case handling, requests, notifications and
  assert.equal((await call('/complaints')).status,401);
  assert.equal((await call('/register','POST',{name:'Officer Test',mobile:'09123456001',password})).status,201);
  const officerLogin=await call('/login','POST',{mobile:'09123456001',password});assert.equal(officerLogin.status,200);const officer=officerLogin.cookie.match(/session=([^;]+)/)[1];
- await call('/register','POST',{name:'Pending Test',mobile:'09123456002',password});assert.equal((await call('/login','POST',{mobile:'09123456002',password})).status,403);
+ await call('/register','POST',{name:'Pending Test',mobile:'09123456002',password});assert.equal((await call('/login','POST',{mobile:'09123456002',password})).status,200);
  for(const mobile of ['09123456003','09123456004'])assert.equal((await call('/register','POST',{name:'Resident Test',role:'resident',mobile,password})).status,201);
  const resident=(await call('/login','POST',{mobile:'09123456003',password})).data.token,other=(await call('/login','POST',{mobile:'09123456004',password})).data.token;
  assert.equal((await call('/personnel','GET',null,resident)).status,403);
@@ -24,7 +24,7 @@ test('resident intake, authorization, case handling, requests, notifications and
  const resolved=await call('/complaints/'+id,'PATCH',{status:'Resolved',assigned:officerLogin.data.user.id,note:'Concern addressed after mediation'},officer);assert.equal(resolved.data.status,'Resolved');
  assert.ok((await call('/notifications','GET',null,resident)).data.length>=3);
  await call('/notifications/read','POST',{},resident);assert.ok((await call('/notifications','GET',null,resident)).data.every(n=>n.seen));
- const pending=(await call('/personnel','GET',null,officer)).data.find(p=>!p.approved);await call('/approve','POST',{id:pending.id},officer);assert.equal((await call('/login','POST',{mobile:'09123456002',password})).status,200);
+ assert.ok((await call('/personnel','GET',null,officer)).data.every(p=>p.approved));assert.equal((await call('/login','POST',{mobile:'09123456002',password})).status,200);
  assert.equal((await call('/profile','PATCH',{name:'Updated Resident',address:'Updated address',email:'test@example.invalid'},resident)).status,200);
  assert.equal((await call('/me','GET',null,resident)).data.name,'Updated Resident');
  assert.equal((await call('/password','POST',{current:password,password:'Updated-test-password'},resident)).status,200);

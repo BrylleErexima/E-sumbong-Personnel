@@ -3,3 +3,6 @@ node_modules/
 dist/
 *.tar.gz
 tmp/
+.env
+.env.*
+!.env.example

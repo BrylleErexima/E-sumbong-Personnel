@@ -10,20 +10,20 @@ const fixture=()=>({name:'projects/test/databases/(default)/documents/complaints
 
 test('mobile Firestore records appear in personnel API, updates preserve mobile fields, and conflicts fail',async()=>{
  let doc=fixture(),patches=[];
- const env={DB:fixtureDB(),FIRESTORE_PROJECT:'test',FIRESTORE_FETCH:async(input,options)=>{const url=new URL(input);if(options.method==='PATCH'){patches.push({url,body:JSON.parse(options.body)});if(url.searchParams.get('currentDocument.updateTime')!==doc.updateTime)return new Response('{}',{status:412});doc={...doc,fields:{...doc.fields,...JSON.parse(options.body).fields},updateTime:new Date().toISOString()};return Response.json(doc)}return Response.json(url.pathname.endsWith('/complaints')?{documents:[doc]}:doc)}};
+ const env={DB:fixtureDB(),FIRESTORE_PROJECT:'test',FIRESTORE_LAYOUT:'legacy',FIRESTORE_ACCESS_TOKEN:'test-authorized-server',FIRESTORE_FETCH:async(input,options)=>{const url=new URL(input);if(options.method==='PATCH'){patches.push({url,body:JSON.parse(options.body)});if(url.searchParams.get('currentDocument.updateTime')!==doc.updateTime)return new Response('{}',{status:412});doc={...doc,fields:{...doc.fields,...JSON.parse(options.body).fields},updateTime:new Date().toISOString()};return Response.json(doc)}return Response.json(url.pathname.endsWith('/complaints')?{documents:[doc]}:doc)}};
  async function call(path,method='GET',data){const r=await worker.fetch(new Request('http://test/api'+path,{method,headers:{Authorization:'Bearer test-session','Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}),env);return{status:r.status,data:await r.json()}}
  const connected=await call('/connection');assert.equal(connected.data.source,'firestore');
  const list=await call('/complaints');assert.equal(list.status,200);assert.equal(list.data.length,1);const c=list.data[0];assert.equal(c.source,'mobile');assert.equal(c.fullName,'Synthetic Resident');assert.equal(c.contact,'09123456789');assert.equal(c.status,'Under Review');assert.equal(c.answers['How often?'],'Daily');assert.equal(c.evidence[0].path,'/phone/local/photo.jpg');assert.equal(c.date,'2026-12-09');assert.deepEqual(c.coordinates,{latitude:7.9,longitude:125.1});
  const before=structuredClone(doc.fields.resident);
- const updated=await call('/complaints/mobile-case','PATCH',{status:'In Progress',assigned:'officer',priority:'High',note:'Investigation started'});assert.equal(updated.status,200);assert.equal(doc.fields.status.stringValue,'In Progress');assert.deepEqual(doc.fields.resident,before);assert.deepEqual(patches[0].url.searchParams.getAll('updateMask.fieldPaths'),['status','personnel','updatedAt']);assert.equal(patches[0].body.fields.resident,undefined);
+ const updated=await call('/complaints/mobile-case','PATCH',{status:'For Verification',assigned:'officer',priority:'High',note:'Investigation started'});assert.equal(updated.status,200);assert.equal(doc.fields.status.stringValue,'For Verification');assert.deepEqual(doc.fields.resident,before);assert.deepEqual(patches[0].url.searchParams.getAll('updateMask.fieldPaths'),['status','personnel','updatedAt']);assert.equal(patches[0].body.fields.resident,undefined);
  const reply=await call('/complaints/mobile-case/messages','POST',{text:'Please coordinate with the office.'});assert.equal(reply.status,200);assert.equal(doc.fields.personnel.mapValue.fields.messages.arrayValue.values.length,1);
- assert.equal((await call('/complaints/mobile-case')).data.status,'In Progress');
+ assert.equal((await call('/complaints/mobile-case')).data.status,'For Verification');
  env.FIRESTORE_FETCH=async()=>new Response('{}',{status:403});assert.equal((await call('/complaints')).status,503);
  env.FIRESTORE_FETCH=async(input,options)=>options.method==='PATCH'?new Response('{}',{status:412}):Response.json(doc);
  assert.equal((await call('/complaints/mobile-case','PATCH',{status:'Resolved',note:'Done'})).status,409);
 });
 
 test('Firestore list follows pagination without discarding records',async()=>{
- let pages=0;const doc=fixture();const env={DB:fixtureDB(),FIRESTORE_PROJECT:'test',FIRESTORE_FETCH:async(input)=>{pages++;const next=new URL(input).searchParams.get('pageToken');return Response.json(next?{documents:[{...doc,name:doc.name+'-2'}]}:{documents:[doc],nextPageToken:'next'})}};
+ let pages=0;const doc=fixture();const env={DB:fixtureDB(),FIRESTORE_PROJECT:'test',FIRESTORE_LAYOUT:'legacy',FIRESTORE_ACCESS_TOKEN:'test-authorized-server',FIRESTORE_FETCH:async(input)=>{pages++;const next=new URL(input).searchParams.get('pageToken');return Response.json(next?{documents:[{...doc,name:doc.name+'-2'}]}:{documents:[doc],nextPageToken:'next'})}};
  const response=await worker.fetch(new Request('http://test/api/complaints',{headers:{Authorization:'Bearer test-session'}}),env);assert.equal(response.status,200);assert.equal((await response.json()).length,2);assert.equal(pages,2);
 });
