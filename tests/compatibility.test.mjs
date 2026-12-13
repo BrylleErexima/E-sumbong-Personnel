@@ -31,11 +31,54 @@ test('resident-owned complaints use distinct case keys and write to the original
 
 test('missing Firebase server credentials do not prevent personnel registration or login',async()=>{
  const {DB}=database(),env={DB,FIRESTORE_PROJECT:'test',FIRESTORE_FETCH:async()=>{throw Error('Must not call Firebase anonymously')}};
- const cookie=await login(env);assert.ok(cookie);assert.equal((await call(env,'/me','GET',null,cookie)).status,200);const records=await call(env,'/complaints','GET',null,cookie);assert.equal(records.status,503);assert.match(records.data.error,/credentials/);
+ const cookie=await login(env);assert.ok(cookie);assert.equal((await call(env,'/me','GET',null,cookie)).status,200);const records=await call(env,'/complaints','GET',null,cookie);assert.equal(records.status,200);assert.deepEqual(records.data,[]);
 });
 
 test('collection-group pagination retains every scoped record',async()=>{
  const {DB}=database();let count=0;
  const env={DB,FIRESTORE_PROJECT:'test',FIRESTORE_ACCESS_TOKEN:'test',FIRESTORE_FETCH:async(input,options)=>{const q=JSON.parse(options.body).structuredQuery;count++;if(count===1)return Response.json(Array.from({length:300},(_,i)=>({document:mobileDoc('resident-'+String(i).padStart(3,'0'))})));assert.equal(q.startAt.before,false);assert.ok(q.startAt.values[0].referenceValue.includes('resident-299'));return Response.json([{document:mobileDoc('resident-300')}]);}};
  const cookie=await login(env);const result=await call(env,'/complaints','GET',null,cookie);assert.equal(result.status,200);assert.equal(result.data.length,301);assert.equal(count,2);
+});
+
+test('reviewing a mobile verification atomically updates only the matching resident', async () => {
+  const {DB} = database();
+  const name = 'projects/test/databases/(default)/documents/users/alice';
+  const request = {name: name + '/verificationRequests/current', updateTime: '2026-12-13T01:00:00Z',
+    fields: {status: str('Pending Review'), fullName: str('Test resident')}};
+  const commits = [];
+  const env = {DB, FIRESTORE_PROJECT:'test', FIRESTORE_ACCESS_TOKEN:'test',
+    FIRESTORE_FETCH: async (input, options) => {
+      const url = String(input);
+      if (url.endsWith(':runQuery')) {
+        const query = JSON.parse(options.body).structuredQuery;
+        assert.equal(query.from[0].collectionId, 'verificationRequests');
+        assert.ok(!query.select.fields.some(field => field.fieldPath === 'idImage'));
+        return Response.json([{document:request}]);
+      }
+      if (url.endsWith(':commit')) {
+        commits.push(JSON.parse(options.body).writes);
+        return Response.json({});
+      }
+      return Response.json(url.endsWith('/current') ? request : {name, fields:{}});
+    }};
+  const cookie = await login(env);
+  assert.equal((await call(env, '/verifications', 'GET', null, cookie)).status, 403);
+  env.VERIFICATION_REVIEWER_IDS = (await call(env, '/me', 'GET', null, cookie)).data.id;
+  const queue = await call(env, '/verifications', 'GET', null, cookie);
+  assert.equal(queue.status, 200);
+  const endpoint = '/verifications/' + queue.data[0].id;
+  const review = (status, version) => call(env, endpoint, 'PATCH', {status, version, note:'Reviewed'}, cookie);
+  assert.equal((await review('Approved','stale')).status, 409);
+  for (const decision of ['Approved','Rejected']) {
+    assert.equal((await review(decision,request.updateTime)).status, 200);
+    const [requestWrite, profileWrite] = commits.at(-1);
+    assert.equal(requestWrite.update.name, request.name);
+    assert.equal(requestWrite.currentDocument.updateTime, request.updateTime);
+    assert.equal(requestWrite.update.fields.status.stringValue, decision);
+    assert.equal(profileWrite.update.name, name);
+    assert.equal(profileWrite.update.fields.isVerified.booleanValue, decision === 'Approved');
+  }
+  request.fields.status = str('Approved');
+  assert.equal((await review('Rejected',request.updateTime)).status, 409);
+  assert.equal(commits.length, 2);
 });

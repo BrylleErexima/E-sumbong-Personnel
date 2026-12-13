@@ -11,7 +11,9 @@ function normalizeMobile(v){let n=String(v||'').replace(/[\s()-]/g,'');if(n.star
 function publicUser(u){const {password,salt,...rest}=u;return rest}
 export default {async fetch(request,env){try{
  const url=new URL(request.url),p=url.pathname,method=request.method,db=env.DB;
- const mobileStore=env.FIRESTORE_PROJECT?new MobileComplaintStore(env):null;
+ const hasFirestore=env.FIRESTORE_PROJECT&&(env.FIREBASE_SERVICE_ACCOUNT_JSON||env.FIRESTORE_ACCESS_TOKEN);
+ const mobileStore=hasFirestore?new MobileComplaintStore(env):null;
+ const verificationStore=hasFirestore?new VerificationStore(env):null;
  if(!p.startsWith('/api/')){const asset=assets[p];return new Response(asset??'Not found',{status:asset?200:404,headers:{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'text/javascript':'text/html','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}})}
  if(method==='OPTIONS')return new Response(null,{status:204});
  const q=(sql,...args)=>db.prepare(sql).bind(...args);
@@ -42,6 +44,15 @@ export default {async fetch(request,env){try{
  async function save(c){if(c.source==='mobile')return mobileStore.save(c);const result=await q('UPDATE complaints SET data=? WHERE id=? AND data=?',JSON.stringify(c),c.id,c.snapshot).run();if(Number(result.meta?.changes??result.changes)===0)fail('This case changed in another session. Reopen it and try again.',409)}
  async function residentNotification(c,title){if(c.source==='mobile'){await notify('personnel',c.id,title);return;}const row=await q('SELECT resident_id FROM complaints WHERE id=?',c.id).first();await notify(row.resident_id,c.id,title)}
  if(p==='/api/connection'&&method==='GET'){officer();return json({source:mobileStore?'firestore':'local',project:env.FIRESTORE_PROJECT||null,collection:'users/{residentUid}/complaints/{complaintId}',mobileStatuses})}
+ if(p==='/api/verifications'||p.startsWith('/api/verifications/')){
+  officer();
+  // Portal signup is open. Only independently authorized personnel may access government IDs.
+  if(!(env.VERIFICATION_REVIEWER_IDS||'').split(',').map(id=>id.trim()).includes(user.id))fail('This account is not configured as a verification reviewer.',403);
+  if(!verificationStore)fail('Firebase account verification is not connected. Configure the personnel server credentials.',503);
+ }
+ if(p==='/api/verifications'&&method==='GET')return json(await verificationStore.list());
+ const verificationMatch=p.match(/^\/api\/verifications\/([^/]+)$/);
+ if(verificationMatch){officer();if(!verificationStore)fail('Firebase account verification is not configured.',503);const verification=await verificationStore.get(decodeURIComponent(verificationMatch[1]));if(!verification)fail('Verification request not found.',404);if(method==='GET')return json(verification);if(method==='PATCH'){if(!['Approved','Rejected'].includes(body.status))fail('Choose Approved or Rejected.');if(!clean(body.note))fail('Add a review note.');await verificationStore.review(verification,body.status,user.name,clean(body.note),body.version);return json({...verification,status:body.status,reviewedBy:user.name,reviewNote:clean(body.note),reviewedAt:now()});}}
  if(p==='/api/me'&&method==='GET')return json(publicUser(user));
  if(p==='/api/logout'&&method==='POST'){await q('DELETE FROM sessions WHERE token=?',token).run();return new Response('{}',{headers:{'Set-Cookie':'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0','Content-Type':'application/json'}})}
  if(p==='/api/profile'&&method==='PATCH'){if(!clean(body.name))fail('Name is required');await q('UPDATE users SET name=?, email=?, address=? WHERE id=?',clean(body.name,100),clean(body.email,200),clean(body.address,300),user.id).run();return json({ok:true})}

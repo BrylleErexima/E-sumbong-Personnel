@@ -1,4 +1,4 @@
-function decodeFirestore(v){if('nullValue'in v)return null;if('stringValue'in v)return v.stringValue;if('timestampValue'in v)return v.timestampValue;if('integerValue'in v)return Number(v.integerValue);if('doubleValue'in v)return v.doubleValue;if('booleanValue'in v)return v.booleanValue;if('mapValue'in v)return Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,decodeFirestore(x)]));if('arrayValue'in v)return(v.arrayValue.values||[]).map(decodeFirestore);if('geoPointValue'in v)return v.geoPointValue;return null;}
+function decodeFirestore(v){if('nullValue'in v)return null;if('stringValue'in v)return v.stringValue;if('bytesValue'in v)return v.bytesValue;if('timestampValue'in v)return v.timestampValue;if('integerValue'in v)return Number(v.integerValue);if('doubleValue'in v)return v.doubleValue;if('booleanValue'in v)return v.booleanValue;if('mapValue'in v)return Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,decodeFirestore(x)]));if('arrayValue'in v)return(v.arrayValue.values||[]).map(decodeFirestore);if('geoPointValue'in v)return v.geoPointValue;return null;}
 function encodeFirestore(v){if(v==null)return{nullValue:null};if(typeof v==='boolean')return{booleanValue:v};if(typeof v==='number')return Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};if(typeof v==='string')return{stringValue:v};if(Array.isArray(v))return{arrayValue:{values:v.map(encodeFirestore)}};return{mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,x])=>[k,encodeFirestore(x)]))}};}
 function base64url(value){const bytes=typeof value==='string'?new TextEncoder().encode(value):new Uint8Array(value);return btoa(Array.from(bytes,x=>String.fromCharCode(x)).join('')).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');}
 function decodeCaseKey(value){try{return new TextDecoder().decode(Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0)));}catch{fail('Invalid mobile complaint reference.',400);}}
@@ -35,4 +35,40 @@ class MobileComplaintStore{
  async list(){const records=[];if(this.layout==='legacy'){let token;do{const url=new URL(this.root+'/'+this.collection);url.searchParams.set('pageSize','300');if(token)url.searchParams.set('pageToken',token);const result=await this.request(url);records.push(...(result?.documents||[]).map(d=>this.normalize(d)));token=result?.nextPageToken;}while(token);}else{let cursor;do{const query={from:[{collectionId:this.collection,allDescendants:true}],orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:300};if(cursor)query.startAt={values:[{referenceValue:cursor}],before:false};const result=await this.request(this.root+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:query})});const docs=(result||[]).filter(r=>r.document).map(r=>r.document);records.push(...docs.map(d=>this.normalize(d)));cursor=docs.length===300?docs.at(-1).name:null;}while(cursor);}return records.sort((a,b)=>b.created.localeCompare(a.created));}
  async get(id){const path=id.startsWith('mobile~')?decodeCaseKey(id.slice(7)):this.collection+'/'+id;if(!this.validPath(path))fail('Invalid mobile complaint reference.',400);const doc=await this.request(this.root+'/'+path.split('/').map(encodeURIComponent).join('/'));return doc?this.normalize(doc):null;}
  async save(c){if(!this.validPath(c.firestorePath)||!c.firestoreVersion)fail('Invalid mobile complaint record.',400);const url=new URL(this.root+'/'+c.firestorePath.split('/').map(encodeURIComponent).join('/'));for(const field of['status','personnel','updatedAt'])url.searchParams.append('updateMask.fieldPaths',field);url.searchParams.set('currentDocument.updateTime',c.firestoreVersion);await this.request(url,{method:'PATCH',body:JSON.stringify({fields:{status:encodeFirestore(c.status),personnel:encodeFirestore({...c.firestoreManagement,assigned:c.assigned,priority:c.priority,history:c.history,messages:c.messages,requests:c.requests}),updatedAt:{timestampValue:now()}}})});}
+}
+function verificationRequest(doc,includeImage=false){const path=doc.name.split('/documents/')[1],segments=path.split('/'),raw=Object.fromEntries(Object.entries(doc.fields||{}).map(([k,v])=>[k,decodeFirestore(v)]));return{id:'verification~'+base64url(path),ownerId:segments[1],fullName:raw.fullName||'',contact:raw.contact||'',address:raw.address||'',documentType:raw.documentType||'',fileName:raw.fileName||'',contentType:raw.contentType||'',status:raw.status||'Pending Review',submittedAt:raw.submittedAt||doc.createTime,certified:raw.certified===true,...(includeImage&&raw.idImage?{imageData:`data:${raw.contentType||'image/jpeg'};base64,${raw.idImage}`}:{}),firestorePath:path,firestoreVersion:doc.updateTime};}
+class VerificationStore{
+ constructor(env){this.env=env;this.root=`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIRESTORE_PROJECT)}/databases/${encodeURIComponent(env.FIRESTORE_DATABASE||'(default)')}/documents`;this.fetch=env.FIRESTORE_FETCH||fetch;}
+ async request(url,options={}){const authorization=await firebaseAuthorization(this.env);const response=await this.fetch(url,{...options,headers:{'Content-Type':'application/json',Authorization:authorization,...options.headers},signal:AbortSignal.timeout(15000)}).catch(()=>fail('The mobile account database is unavailable. Please retry.',503));if(response.status===404&&(!options.method||options.method==='GET'))return null;if(response.status===409||response.status===412)fail('This verification request changed in another session. Refresh it and try again.',409);if(!response.ok)fail(response.status===403||response.status===401?'Firebase rejected the personnel server credentials. Contact the administrator.':'The mobile account database could not complete this request.',503);return response.status===204?null:response.json();}
+ decode(id){const path=id.startsWith('verification~')?decodeCaseKey(id.slice(13)):id;if(!/^users\/[^/]+\/verificationRequests\/current$/.test(path))fail('Invalid verification request reference.',400);return path;}
+ async list(){
+  const pending=[];
+  let cursor;
+  do {
+   // Query document names (built-in index); never download ID photos for the queue.
+   const query={from:[{collectionId:'verificationRequests',allDescendants:true}],
+    select:{fields:['fullName','documentType','status','submittedAt'].map(fieldPath=>({fieldPath}))},
+    orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:300};
+   if(cursor)query.startAt={values:[{referenceValue:cursor}],before:false};
+   const rows=await this.request(this.root+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:query})});
+   const docs=rows.flatMap(row=>row.document?[row.document]:[]);
+   for(const doc of docs){
+    const path=doc.name.split('/documents/')[1];
+    if(/^users\/[^/]+\/verificationRequests\/current$/.test(path)&&doc.fields?.status?.stringValue==='Pending Review')pending.push(verificationRequest(doc));
+   }
+   cursor=docs.length===300?docs.at(-1).name:null;
+  } while(cursor);
+  return pending.sort((a,b)=>String(b.submittedAt).localeCompare(String(a.submittedAt)));
+ }
+ async get(id){const path=this.decode(id),doc=await this.request(this.root+'/'+path.split('/').map(encodeURIComponent).join('/'));if(!doc)return null;const item=verificationRequest(doc,true),userDoc=await this.request(this.root+'/users/'+encodeURIComponent(item.ownerId));if(userDoc)item.user=Object.fromEntries(Object.entries(userDoc.fields||{}).map(([k,v])=>[k,decodeFirestore(v)]));return item;}
+ async review(item,status,reviewer,note,version){
+  if(item.status!=='Pending Review'||version!==item.firestoreVersion)fail('This request has changed. Reopen it before reviewing.',409);
+  const base=new URL(this.root).pathname.slice('/v1/'.length);
+  const requestFields={status:encodeFirestore(status),reviewedAt:{timestampValue:now()},reviewedBy:encodeFirestore(reviewer),reviewNote:encodeFirestore(note)};
+  const writes=[
+   {update:{name:base+'/'+item.firestorePath,fields:requestFields},updateMask:{fieldPaths:Object.keys(requestFields)},currentDocument:{updateTime:version}},
+   {update:{name:base+'/users/'+item.ownerId,fields:{isVerified:encodeFirestore(status==='Approved')}},updateMask:{fieldPaths:['isVerified']},currentDocument:{exists:true}}
+  ];
+  await this.request(this.root+':commit',{method:'POST',body:JSON.stringify({writes})});
+ }
 }

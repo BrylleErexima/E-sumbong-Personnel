@@ -45,3 +45,9 @@ The mobile app stores evidence paths on the resident device. Captions/type metad
 ## Verification
 
 `node --test tests/*.test.mjs` covers immediate registration, legacy pending accounts, mobile-number normalization, role isolation, scoped record collisions, owner-path updates, supported statuses, Manila incident dates, protected server access, pagination, conflict handling and direct PDF export. Tests use synthetic records in memory. `node scripts/check-mobile-connection.mjs` is a read-only check of live Firebase records; it prints only counts and never alters resident data.
+
+### Resident ID review
+
+Set `VERIFICATION_REVIEWER_IDS` on the personnel server to the comma-separated portal user IDs of authorized reviewers. Use the ID from the officer's authenticated `/api/me` response after confirming their identity; this is the personnel account ID, not the resident's Firebase UID or a phone number. Open signup alone does not authorize access to residents' identity documents. The server also needs the Firebase credentials described above. Restart the local server or redeploy the worker after changing its configuration.
+
+Account Verification polls for pending mobile submissions every 10 seconds while the page is visible. Reviewing the current submission updates its status and the resident's verification flag in one Firestore commit. The resident profile listens for that decision; a rejected resident may submit a corrected request.
