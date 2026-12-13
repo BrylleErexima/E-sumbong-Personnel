@@ -10,7 +10,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Copy the environment template only on first setup. Set FIRESTORE_INTEGRATION_PASSWORD to the shared integration account's password, obtained privately from your project maintainer. If this repository is not inside the resident repository, also set FIREBASE_API_KEY to the same Firebase project's Web API key. Use the same FIRESTORE_PROJECT as the resident app. The dedicated integration account and published resident firestore.rules are required for shared data.
+Copy the environment template only on first setup. Set FIRESTORE_INTEGRATION_PASSWORD to the shared integration account's password, obtained privately from your project maintainer. If this repository is not inside the resident repository, set MOBILE_REPOSITORY_PATH to the resident checkout so the server can read its Firebase configuration, or set FIREBASE_API_KEY and FIREBASE_STORAGE_BUCKET directly. Use the same FIRESTORE_PROJECT as the resident app. The dedicated integration account and published resident firestore.rules and storage.rules are required for shared data.
 
 npm run dev and npm start now build the current source automatically before starting, preventing stale worker code or a missing dist folder on fresh clones. Open http://localhost:5173. Register a local personnel account; all existing and new personnel accounts can review resident verification requests. No reviewer ID allowlist is needed.
 
@@ -110,7 +110,7 @@ FIRESTORE_PROJECT selects the shared Firebase project. FIRESTORE_DATABASE defaul
 
 The mobile app uses Firebase Authentication and owner-scoped Firestore rules. Resident messages and follow-up requests are direct Firestore writes; they do not pass through the personnel API. Personnel portal login remains local; the server uses the dedicated Firebase integration identity for Firestore reads and staff updates. No server credential is sent to browser code.
 
-For a local showcase, the personnel web app server still needs to reach Firestore using its integration account. The mobile app reads its own complaint updates and writes resident messages, follow-up requests, and checklist completion directly to Firestore. It does not need the personnel API URL or a connection to the personnel server. Evidence still uses phone-local paths, so staff can see metadata but not open files remotely. Email/SMS delivery remain unconfigured. Monthly PDF export downloads a PDF directly.
+For a local showcase, the personnel web app server still needs to reach Firestore and Firebase Storage using its integration account. The mobile app reads its own complaint updates and writes resident messages, follow-up requests, and checklist completion directly to Firestore. It does not need the personnel API URL or a connection to the personnel server. Evidence uploaded by the mobile app to shared Storage can be opened by authorized personnel; older phone-local paths remain metadata-only. Email/SMS delivery remain unconfigured. Monthly PDF export downloads a PDF directly.
 
 Visual browser checks were unavailable because the computer/browser control service was disconnected. Build, syntax, API, live read-only connection, and Flutter tests were run.
 

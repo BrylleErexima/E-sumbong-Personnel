@@ -3,8 +3,8 @@ await mkdir('dist/server',{recursive:true});await mkdir('dist/.openai',{recursiv
 let source=await readFile('worker/index.js','utf8');
 const firestoreSource=await readFile('worker/firestore.js','utf8');
 source=source.replace('/*FIRESTORE*/',()=>firestoreSource);
-const html=await readFile('public/index.html','utf8'),css=await readFile('public/style.css','utf8'),js=await readFile('public/app.js','utf8');
+const html=await readFile('public/index.html','utf8'),css=await readFile('public/style.css','utf8'),js=await readFile('public/app.js','utf8'),logo=await readFile('public/e-sumbong-logo.png');
 const pdfLibrary=await readFile('node_modules/jspdf/dist/jspdf.umd.min.js','utf8'),pdfReport=await readFile('public/report-pdf.js','utf8');
-source=source.replace('/*ASSETS*/',()=>`const assets=${JSON.stringify({'/':html,'/style.css':css,'/app.js':js,'/jspdf.js':pdfLibrary,'/report-pdf.js':pdfReport})};`);
+source=source.replace('/*ASSETS*/',()=>`const assets=${JSON.stringify({'/':html,'/style.css':css,'/app.js':js,'/jspdf.js':pdfLibrary,'/report-pdf.js':pdfReport,'/e-sumbong-logo.png':{type:'png',data:logo.toString('base64')}})};`);
 await writeFile('dist/server/index.js',source);await copyFile('.openai/hosting.json','dist/.openai/hosting.json');
 console.log('Built personnel app');

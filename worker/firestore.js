@@ -61,6 +61,15 @@ class MobileComplaintStore{
  normalize(doc){const path=doc.name?.split('/documents/')[1];if(!path||!this.validPath(path))fail('Unexpected mobile complaint document path.',503);return mobileComplaint(doc);}
  async list(){const records=[];if(this.layout==='legacy'){let token;do{const url=new URL(this.root+'/'+this.collection);url.searchParams.set('pageSize','300');if(token)url.searchParams.set('pageToken',token);const result=await this.request(url);records.push(...(result?.documents||[]).map(d=>this.normalize(d)));token=result?.nextPageToken;}while(token);}else{let cursor;do{const query={from:[{collectionId:this.collection,allDescendants:true}],orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:300};if(cursor)query.startAt={values:[{referenceValue:cursor}],before:false};const result=await this.request(this.root+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:query})});const docs=(result||[]).filter(r=>r.document).map(r=>r.document);records.push(...docs.map(d=>this.normalize(d)));cursor=docs.length===300?docs.at(-1).name:null;}while(cursor);}return records.sort((a,b)=>b.created.localeCompare(a.created));}
  async get(id){const path=id.startsWith('mobile~')?decodeCaseKey(id.slice(7)):this.collection+'/'+id;if(!this.validPath(path))fail('Invalid mobile complaint reference.',400);const doc=await this.request(this.root+'/'+path.split('/').map(encodeURIComponent).join('/'));return doc?this.normalize(doc):null;}
+ async downloadEvidence(path){
+  if(!this.env.FIREBASE_STORAGE_BUCKET||!/^users\/[^/]+\/complaints\/[^/]+\/evidence\/[^/]+$/.test(path))fail('Invalid mobile evidence reference.',400);
+  const url='https://firebasestorage.googleapis.com/v0/b/'+encodeURIComponent(this.env.FIREBASE_STORAGE_BUCKET)+'/o/'+encodeURIComponent(path)+'?alt=media';
+  const authorization=await firebaseAuthorization(this.env);
+  const response=await this.fetch(url,{headers:{Authorization:authorization},signal:AbortSignal.timeout(30000)}).catch(()=>fail('The mobile evidence file is unavailable. Please retry.',503));
+  if(response.status===404)fail('Evidence file not found.',404);
+  if(!response.ok)fail('The mobile evidence file could not be opened.',503);
+  return response;
+ }
  async save(c){
   if(!this.validPath(c.firestorePath)||!c.firestoreVersion)fail('Invalid mobile complaint record.',400);
   const residentMessageIds=new Set((c.residentMessages||[]).map(message=>String(message.id||'')).filter(Boolean));

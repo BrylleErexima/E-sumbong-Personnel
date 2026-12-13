@@ -1,21 +1,33 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import worker from './dist/server/index.js';
 
 const project = process.env.FIRESTORE_PROJECT || 'baryolink-9d2ed';
 const integrationEmail = 'esumbong-firestore@personnel.e-sumbong.invalid';
 const integrationPassword = process.env.FIRESTORE_INTEGRATION_PASSWORD;
-const firebaseApiKey = process.env.FIREBASE_API_KEY || readFirebaseApiKey();
+const firebaseConfig = readFirebaseConfig();
+const firebaseApiKey = process.env.FIREBASE_API_KEY || firebaseConfig?.apiKey;
+const firebaseStorageBucket = process.env.FIREBASE_STORAGE_BUCKET || firebaseConfig?.storageBucket;
 
-function readFirebaseApiKey() {
-  const configPath = new URL('../android/app/google-services.json', import.meta.url);
-  if (!existsSync(configPath)) return undefined;
-  try {
-    return JSON.parse(readFileSync(configPath, 'utf8')).client?.[0]?.api_key?.[0]?.current_key;
-  } catch {
-    return undefined;
+function readFirebaseConfig() {
+  const configPaths = [
+    process.env.MOBILE_REPOSITORY_PATH && resolve(process.env.MOBILE_REPOSITORY_PATH, 'android', 'app', 'google-services.json'),
+    resolve(new URL('../android/app/google-services.json', import.meta.url).pathname),
+  ].filter(Boolean);
+  for (const configPath of configPaths) {
+    if (!existsSync(configPath)) continue;
+    try {
+      const config = JSON.parse(readFileSync(configPath, 'utf8'));
+      const apiKey = config.client?.[0]?.api_key?.[0]?.current_key;
+      const storageBucket = config.project_info?.storage_bucket;
+      if (apiKey || storageBucket) return { apiKey, storageBucket };
+    } catch {
+      // Try the next configured mobile checkout.
+    }
   }
+  return undefined;
 }
 
 mkdirSync('data', { recursive: true });
@@ -101,6 +113,7 @@ const firestoreEnvironment = {
   FIRESTORE_DATABASE: process.env.FIRESTORE_DATABASE,
   FIRESTORE_COLLECTION: process.env.FIRESTORE_COLLECTION,
   FIRESTORE_LAYOUT: process.env.FIRESTORE_LAYOUT,
+  FIREBASE_STORAGE_BUCKET: firebaseStorageBucket,
   FIRESTORE_ACCESS_TOKEN_PROVIDER: firebaseLoginReady ? getFirebaseAccessToken : undefined,
   VERIFICATION_REVIEWER_IDS: process.env.VERIFICATION_REVIEWER_IDS,
 };

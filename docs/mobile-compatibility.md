@@ -43,7 +43,7 @@ For another checkout, install dependencies with `npm.cmd ci`, copy `.env.example
 
 The resident dashboard and case details listen to owner-scoped Firestore complaint snapshots, so status, history, messages, requests and next steps can update live. Personnel polls its separate web view every 10 seconds. Assignment and priority remain personnel-only details.
 
-The mobile app stores evidence paths on the resident device. Captions/type metadata are available, but device-local files cannot be opened remotely until the mobile app uploads them to shared storage. Existing records are not silently edited or moved during this upgrade.
+The mobile app uploads new evidence to shared Firebase Storage and stores its `storagePath` with the complaint, so authorized personnel can open it through the personnel portal. Older records that contain only phone-local paths remain metadata-only. Existing records are not silently edited or moved during this upgrade.
 
 ## Verification
 

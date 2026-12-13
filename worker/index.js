@@ -14,7 +14,7 @@ export default {async fetch(request,env){try{
  const hasFirestore=env.FIRESTORE_PROJECT&&(env.FIRESTORE_ACCESS_TOKEN||env.FIRESTORE_ACCESS_TOKEN_PROVIDER);
  const mobileStore=hasFirestore?new MobileComplaintStore(env):null;
  const verificationStore=hasFirestore?new VerificationStore(env):null;
- if(!p.startsWith('/api/')){const asset=assets[p];return new Response(asset??'Not found',{status:asset?200:404,headers:{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'text/javascript':'text/html','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}})}
+ if(!p.startsWith('/api/')){const asset=assets[p];if(asset?.type==='png')return new Response(Uint8Array.from(atob(asset.data),char=>char.charCodeAt(0)),{headers:{'Content-Type':'image/png','Cache-Control':'public, max-age=31536000','X-Content-Type-Options':'nosniff'}});return new Response(asset??'Not found',{status:asset?200:404,headers:{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'text/javascript':'text/html','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}})}
  if(method==='OPTIONS')return new Response(null,{status:204});
  const q=(sql,...args)=>db.prepare(sql).bind(...args);
  let body={};if(['POST','PATCH'].includes(method)){if(Number(request.headers.get('content-length'))>100000)fail('Request too large',413);try{body=await request.json()}catch{fail('Invalid JSON')}}
@@ -61,6 +61,15 @@ export default {async fetch(request,env){try{
  if(p==='/api/notifications'&&method==='GET')return json(user.role==='firebase-resident'?[]:(await q('SELECT * FROM notifications WHERE user_id=? OR user_id=? ORDER BY created DESC',user.id,user.role==='personnel'?'personnel':user.id).all()).results);
  if(p==='/api/notifications/read'&&method==='POST'){await q('UPDATE notifications SET seen=1 WHERE user_id=? OR user_id=?',user.id,user.role==='personnel'?'personnel':user.id).run();return json({ok:true})}
  if(p==='/api/complaints'&&method==='GET'){if(user.role==='firebase-resident')return json((await mobileStore.list()).filter(c=>c.ownerId===user.uid));const rows=await (user.role==='personnel'?q('SELECT * FROM complaints ORDER BY created DESC'):q('SELECT * FROM complaints WHERE resident_id=? ORDER BY created DESC',user.id)).all();const local=rows.results.map(r=>({...JSON.parse(r.data),id:r.id,created:r.created,source:'local'}));const mobile=mobileStore&&user.role==='personnel'?await mobileStore.list():[];return json([...mobile,...local.filter(c=>!mobile.some(m=>m.id===c.id))].sort((a,b)=>b.created.localeCompare(a.created))) }
+ const evidenceMatch=p.match(/^\/api\/complaints\/([^/]+)\/evidence\/(\d+)$/);
+ if(evidenceMatch&&method==='GET'){
+  officer();
+  if(!mobileStore)fail('Firebase evidence storage is not connected.',503);
+  const c=await record(decodeURIComponent(evidenceMatch[1])),index=Number(evidenceMatch[2]),file=c.source==='mobile'&&Number.isInteger(index)?c.evidence?.[index]:null;
+  if(!file?.storagePath)fail('This evidence file is not uploaded to shared storage.',404);
+  const response=await mobileStore.downloadEvidence(file.storagePath),filename=String(file.fileName||file.caption||('evidence-'+(index+1))).replace(/[^a-z0-9._-]+/gi,'_');
+  return new Response(response.body,{status:200,headers:{'Content-Type':response.headers.get('content-type')||file.contentType||'application/octet-stream','Content-Disposition':`inline; filename="${filename}"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+ }
  if(p==='/api/complaints'&&method==='POST'){
   if(user.role!=='resident')fail('Submit complaints with a resident account.',403);
   const c={};for(const key of ['category','fullName','contact','address','purok','date','time','location','people','description'])c[key]=clean(body[key]);

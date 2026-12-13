@@ -25,7 +25,7 @@ test('resident-owned complaints use distinct case keys and write to the original
  const env={DB,FIRESTORE_PROJECT:'test',FIRESTORE_ACCESS_TOKEN:'test-server-credential',FIRESTORE_FETCH:async(input,options)=>{assert.equal(options.headers.Authorization,'Bearer test-server-credential');const url=new URL(input);if(url.pathname.endsWith(':runQuery')){const query=JSON.parse(options.body).structuredQuery;assert.equal(query.from[0].allDescendants,true);return Response.json(docs.map(document=>({document})));}const doc=docs.find(d=>url.pathname.includes('/users/'+d.fields.ownerId.stringValue+'/'));if(!doc)return new Response('{}',{status:404});if(options.method==='PATCH'){patch={url,body:JSON.parse(options.body)};doc.fields={...doc.fields,...patch.body.fields};}return Response.json(doc);}};
  const cookie=await login(env);const list=await call(env,'/complaints','GET',null,cookie);assert.equal(list.status,200);assert.equal(list.data.length,2);const a=list.data.find(c=>c.ownerId==='resident-A'),b=list.data.find(c=>c.ownerId==='resident-B');assert.notEqual(a.id,b.id);assert.equal(a.referenceNumber,b.referenceNumber);assert.equal(a.date,'2026-12-10');assert.equal(a.status,'For Verification');assert.equal(a.category,'Noise');assert.equal(b.category,'Garbage / Cleanliness');
  assert.equal((await call(env,'/complaints/'+a.id,'PATCH',{status:'In Progress'},cookie)).status,400);
- const result=await call(env,'/complaints/'+a.id,'PATCH',{status:'Under Review',note:'Verifying evidence'},cookie);assert.equal(result.status,200);assert.ok(patch.url.pathname.endsWith('/users/resident-A/complaints/BC-SAME'));assert.deepEqual(patch.url.searchParams.getAll('updateMask.fieldPaths'),['status','personnel','updatedAt']);assert.equal(patch.body.fields.ownerId,undefined);assert.equal(patch.body.fields.description,undefined);assert.equal(docs[1].fields.status.stringValue,'For Verification');
+ const result=await call(env,'/complaints/'+a.id,'PATCH',{status:'Under Review',note:'Verifying evidence'},cookie);assert.equal(result.status,200);assert.ok(patch.url.pathname.endsWith('/users/resident-A/complaints/BC-SAME'));assert.deepEqual(patch.url.searchParams.getAll('updateMask.fieldPaths'),['status','personnel','completedTaskIds','residentMessages','updatedAt']);assert.equal(patch.body.fields.ownerId,undefined);assert.equal(patch.body.fields.description,undefined);assert.equal(docs[1].fields.status.stringValue,'For Verification');
  const bad='mobile~'+Buffer.from('users/resident-A').toString('base64url');assert.equal((await call(env,'/complaints/'+bad,'GET',null,cookie)).status,400);
 });
 
@@ -62,8 +62,7 @@ test('reviewing a mobile verification atomically updates only the matching resid
       return Response.json(url.endsWith('/current') ? request : {name, fields:{}});
     }};
   const cookie = await login(env);
-  assert.equal((await call(env, '/verifications', 'GET', null, cookie)).status, 403);
-  env.VERIFICATION_REVIEWER_IDS = (await call(env, '/me', 'GET', null, cookie)).data.id;
+  assert.equal((await call(env, '/verifications', 'GET', null, cookie)).status, 200);
   const queue = await call(env, '/verifications', 'GET', null, cookie);
   assert.equal(queue.status, 200);
   const endpoint = '/verifications/' + queue.data[0].id;
