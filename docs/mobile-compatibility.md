@@ -4,9 +4,9 @@ Audited against `andredalman14-art/E-sumbong_MAD` commit `69e128a` (Isolate resi
 
 ## Shared records
 
-Mobile authentication is Firebase email/password using a normalized mobile-number login identifier. Resident profiles are `users/{uid}` and complaints are `users/{uid}/complaints/{referenceNumber}`. Firestore rules permit residents to read only their own data. Personnel must access these records using the authorized server, not a resident token or unauthenticated requests.
+Mobile authentication is Firebase email/password using a normalized mobile-number login identifier. Resident profiles are `users/{uid}` and complaints are `users/{uid}/complaints/{referenceNumber}`. Firestore rules permit residents to read only their own data. Personnel access uses the authorized server; resident messages and follow-up requests are written directly by the resident app and do not call that server.
 
-The personnel server queries the complaints collection group using its dedicated service account. This includes both current owner-scoped complaints and old shared-root complaints, without copying or moving any data. Its local SQLite/hosted D1 database stores personnel credentials, sessions, notifications, and legacy API records. Firebase resident credentials are not copied into personnel tables.
+The personnel server queries the complaints collection group using a dedicated Firebase Authentication integration account. Firestore Rules v2 must include recursive wildcard matches for the `complaints` and `verificationRequests` collection groups. Local personnel sign-in, accounts, sessions, notifications, and legacy complaint records remain in SQLite. Mobile complaints are read and updated in place; no records or resident credentials are copied into the personnel database.
 
 | Mobile field | Personnel behavior |
 | --- | --- |
@@ -18,9 +18,12 @@ The personnel server queries the complaints collection group using its dedicated
 | category / description | Latest category classification matched; legacy Other labels normalized for display; description remains a single stored field |
 | answers / evidence | Values preserved; captions and available attachment URLs displayed |
 | status | For Verification, Under Review, Resolved are the mobile editor's supported values |
-| personnel | Assignment, priority, notes and history retained in the same document, preserving other personnel metadata |
+| residentMessages | Resident messages append directly; staff replies remain in `personnel.messages`; both apps merge the lists by ID |
+| residentRequests | Follow-up, withdrawal, mediation and reopening requests append directly; staff decisions in `personnel.requests` override matching requests by ID |
+| personnel | Assignment, priority, notes, history, staff replies, staff decisions and next-step checklist retained in the same document, preserving other personnel metadata |
+| completedTaskIds | Residents can append their own checklist completion markers; staff views merge those markers with the matching task |
 
-Updates use an explicit field mask (`status`, `personnel`, `updatedAt`) and an update-time precondition. They never replace resident, owner, incident, description, answers or evidence fields. A conflicting edit returns HTTP 409 and requires reopening the case.
+Personnel updates use an explicit field mask and an update-time precondition. Resident messages and requests can append one valid item per write; the rules limit these arrays to 200 messages and 100 requests. Resident checklist completion can add one marker to `completedTaskIds` on the owner's complaint, and the rules keep that list append-only with a 100-item limit. Other resident and personnel fields remain protected.
 
 Existing Submitted/In Progress records remain readable and counted in reports. A mobile case must be changed to one of the three supported mobile statuses. Local legacy API cases retain their broader status workflow. The PDF summary includes For Verification and downloads directly.
 
@@ -32,13 +35,13 @@ The approval endpoint and pending-approval interface were removed. Firebase conn
 
 ## Server access
 
-The dedicated service account is `esumbong-personnel@baryolink-9d2ed.iam.gserviceaccount.com` with `roles/datastore.user` on this Firebase project. Keys stay in ignored local data or the hosted secret `FIREBASE_SERVICE_ACCOUNT_JSON`. Tokens are minted on the server and refreshed automatically. No service credentials are sent to browsers. Firebase owner-isolation rules were not loosened.
+For local development, create the dedicated Firebase Authentication integration user listed in the personnel README and set its password in the personnel app's local `.env`. The server obtains and refreshes short-lived Firebase ID tokens through the Auth REST API. Local personnel accounts and sessions remain in SQLite. Publish the workspace `firestore.rules` in Firebase Console so this one integration account can access the complaint records it needs; residents retain owner-scoped access and write their messages and requests directly.
 
-For another checkout, install dependencies with `npm.cmd ci`, provide the authorized service-account JSON outside Git, set `FIREBASE_SERVICE_ACCOUNT_FILE` or use `data/firebase-service-account.json`, then run `node scripts/build.mjs` and `node server.mjs`. Cloning the public repository does not clone a private server credential. `.env.example` lists configuration keys; use `node --env-file=.env server.mjs` to load a local environment file if desired.
+For another checkout, install dependencies with `npm.cmd ci`, copy `.env.example` to `.env`, set `FIRESTORE_INTEGRATION_PASSWORD`, then run `node scripts/build.mjs` and `npm.cmd run dev`. Keep `.env` local and do not commit it.
 
 ## Upstream limitations
 
-The current mobile app loads complaints when its dashboard fetches data; it does not subscribe to live updates. Reopen/refresh it to see the latest status. Personnel polls every 10 seconds. Staff notes are saved but the current mobile UI does not render the personnel metadata; the portal calls these case notes rather than promising a resident chat message.
+The resident dashboard and case details listen to owner-scoped Firestore complaint snapshots, so status, history, messages, requests and next steps can update live. Personnel polls its separate web view every 10 seconds. Assignment and priority remain personnel-only details.
 
 The mobile app stores evidence paths on the resident device. Captions/type metadata are available, but device-local files cannot be opened remotely until the mobile app uploads them to shared storage. Existing records are not silently edited or moved during this upgrade.
 
@@ -48,6 +51,6 @@ The mobile app stores evidence paths on the resident device. Captions/type metad
 
 ### Resident ID review
 
-Set `VERIFICATION_REVIEWER_IDS` on the personnel server to the comma-separated portal user IDs of authorized reviewers. Use the ID from the officer's authenticated `/api/me` response after confirming their identity; this is the personnel account ID, not the resident's Firebase UID or a phone number. Open signup alone does not authorize access to residents' identity documents. The server also needs the Firebase credentials described above. Restart the local server or redeploy the worker after changing its configuration.
+Every authenticated personnel account, existing or newly registered, can review resident ID submissions and approve or reject them. The personnel role check remains required. Restart the personnel server after updating.
 
 Account Verification polls for pending mobile submissions every 10 seconds while the page is visible. Reviewing the current submission updates its status and the resident's verification flag in one Firestore commit. The resident profile listens for that decision; a rejected resident may submit a corrected request.
